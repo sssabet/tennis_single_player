@@ -1,0 +1,84 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+ENV/
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+.venv/
+venv/
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Project specific - these directories are created automatically but contents should be ignored
+data/*
+!data/.gitkeep
+outputs/*
+!outputs/.gitkeep
+checkpoints/
+extracted_frames/
+temp/*
+!temp/.gitkeep
+logs/
+*.log
+
+# Video files - ignore large videos in data/ and outputs/
+# Test videos in video/ directory can be committed if small
+data/*.mp4
+data/*.avi
+data/*.mov
+outputs/**/*.mp4
+outputs/**/*.avi
+outputs/**/*.mov
+
+# Model weights (should be downloaded, not committed)
+# Keep models/ directory structure but ignore weights and cache
+# See MODEL_SETUP.md for instructions on downloading these files
+models/**/*.pt
+models/**/*.pth
+models/**/*.ckpt
+models/**/*.h5
+models/**/*.pkl
+models/**/.cache/
+models/**/assets/*.pt
+yolov8n.pt
+
+# SAM3D Body repository (optional - users can clone separately if needed)
+# This is downloaded automatically by download_models.py
+sam3d_repo/
+
+# Node
+node_modules/
+viewer/frontend/node_modules/
+viewer/frontend/build/
+viewer/frontend/.env.local
+
+# OS
+.DS_Store
+Thumbs.db
+
+

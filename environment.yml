@@ -1,0 +1,44 @@
+name: tennis-3d-analysis
+channels:
+  - pytorch
+  - conda-forge
+  - defaults
+dependencies:
+  # Python
+  - python=3.10
+  
+  # Core ML/DL
+  - pytorch>=2.0.0
+  - torchvision>=0.15.0
+  - cudatoolkit=11.8  # Adjust based on your CUDA version, or remove for CPU-only
+  
+  # Computer Vision
+  - opencv>=4.8.0
+  - pillow>=10.0.0
+  - scikit-image>=0.21.0
+  
+  # Scientific Computing
+  - numpy>=1.24.0
+  - scipy>=1.10.0
+  - matplotlib>=3.7.0
+  
+  # 3D Processing
+  - trimesh>=3.23.0
+  
+  # Web Framework
+  - fastapi>=0.100.0
+  - uvicorn>=0.23.0
+  
+  # Utilities
+  - tqdm>=4.65.0
+  
+  # Pip packages (not available in conda)
+  - pip
+  - pip:
+    - mediapipe==0.10.9
+    - pyrender>=0.1.45
+    - smplx>=0.1.28
+    - chumpy>=0.70
+    - python-multipart>=0.0.6
+    - aiofiles>=23.0.0
+

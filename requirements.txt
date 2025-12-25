@@ -1,0 +1,29 @@
+# Core dependencies
+torch>=2.0.0
+torchvision>=0.15.0
+opencv-python>=4.8.0
+numpy>=1.24.0
+pillow>=10.0.0
+
+# Pose estimation (Note: 0.10.9 has the solutions API we need)
+mediapipe==0.10.9
+
+# 3D reconstruction - Using proven open-source alternatives
+# Note: SAM3D specific dependencies will be added when official repo is confirmed
+trimesh>=3.23.0
+pyrender>=0.1.45
+smplx>=0.1.28
+chumpy>=0.70
+
+# Web server and API
+fastapi>=0.100.0
+uvicorn>=0.23.0
+python-multipart>=0.0.6
+aiofiles>=23.0.0
+
+# Utilities
+scipy>=1.10.0
+scikit-image>=0.21.0
+matplotlib>=3.7.0
+tqdm>=4.65.0
+
