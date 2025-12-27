@@ -54,8 +54,8 @@ cd ../..
 # Activate environment
 conda activate tennis-3d-analysis
 
-# Run tests
-python test_system.py
+# Test with a sample video
+python main.py path/to/video.mp4
 ```
 
 ### Managing Conda Environment
@@ -129,8 +129,8 @@ cd ../..
 # Activate environment
 source venv/bin/activate
 
-# Run tests
-python test_system.py
+# Test with a sample video
+python main.py path/to/video.mp4
 ```
 
 ### Managing Venv Environment
@@ -351,9 +351,6 @@ python -c "import cv2, mediapipe, torch, trimesh; print('All imports OK')"
 # ✓ CUDA (if using GPU)
 python -c "import torch; print(f'CUDA: {torch.cuda.is_available()}')"
 
-# ✓ System tests
-python test_system.py
-
 # ✓ Node.js
 node --version
 
@@ -393,12 +390,16 @@ After successful installation:
 ## Getting Help
 
 - **Installation issues**: Check troubleshooting section above
-- **Runtime errors**: Run `python test_system.py` for diagnostics
+- **Runtime errors**: Check error messages and verify all dependencies are installed
 - **Package conflicts**: Try creating a fresh environment
 - **GPU issues**: Verify CUDA installation with `nvidia-smi`
 
 For dependency version conflicts, check:
 - `environment.yml` (conda)
 - `requirements.txt` (pip)
+
+
+
+
 
 

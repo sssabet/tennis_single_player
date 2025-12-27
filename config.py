@@ -44,4 +44,10 @@ UPLOAD_MAX_SIZE = 500 * 1024 * 1024  # 500 MB
 SMPL_MODEL_PATH = MODELS_DIR / "smpl"
 RECONSTRUCTION_MODEL_PATH = MODELS_DIR / "reconstruction"
 
+# Multi-person settings
+ENABLE_MULTI_PERSON = True  # Enable multi-person detection and reconstruction
+MAX_PERSONS = 5  # Maximum number of people to track
+MIN_PERSON_CONFIDENCE = 0.5  # Minimum confidence for person detection
+IOU_TRACKING_THRESHOLD = 0.3  # IoU threshold for person tracking across frames
+
 

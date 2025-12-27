@@ -8,6 +8,7 @@ An AI-powered system for analyzing tennis swing videos using 3D pose estimation 
 - 🎬 **Video Processing**: Extracts and processes video frames efficiently
 - 🤖 **Pose Estimation**: Uses MediaPipe for accurate body keypoint tracking
 - 🎨 **3D Reconstruction**: Generates 3D body models for swing analysis (SAM3D-compatible structure)
+- 👥 **Multi-Person Support**: NEW! Detect, track, and reconstruct multiple people simultaneously
 - 🌐 **Interactive Viewer**: Web-based 3D viewer with rotation, zoom, and frame navigation
 - 📊 **Analysis Reports**: Detailed swing metrics including velocity, acceleration, and timing
 
@@ -74,10 +75,32 @@ python main.py path/to/tennis_video.mp4 --side right
 - `--fps`: Target FPS for processing (default: video FPS)
 - `--output-dir`: Custom output directory
 - `--visualize-poses`: Generate pose visualization images
+- `--multi-person`: Enable multi-person detection and reconstruction
+- `--single-person`: Force single-person mode
+- `--person-id`: In multi-person mode, analyze specific person ID
 
-**Example:**
+**Examples:**
 ```bash
+# Single person analysis
 python main.py example_swing.mp4 --side right --fps 30 --visualize-poses
+
+# Multi-person analysis (automatically selects most prominent person)
+python main.py doubles_match.mp4 --multi-person
+
+# Analyze specific person in multi-person video
+python main.py doubles_match.mp4 --multi-person --person-id 0
+```
+
+### Multi-Person Mode
+
+For videos with multiple people (doubles, training sessions, etc.):
+
+```bash
+# Detect and track all people, analyze the most prominent one
+python main.py video.mp4 --multi-person
+
+# Analyze specific person
+python main.py video.mp4 --multi-person --person-id 0
 ```
 
 ### Web-Based Analysis

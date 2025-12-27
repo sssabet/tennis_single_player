@@ -145,7 +145,9 @@ async def analyze_video(
     job_id: str,
     background_tasks: BackgroundTasks,
     side: str = 'right',
-    fps: Optional[int] = None
+    fps: Optional[int] = None,
+    multi_person: bool = False,
+    person_id: Optional[int] = None
 ):
     """
     Start analysis of uploaded video
@@ -154,6 +156,8 @@ async def analyze_video(
         job_id: Job ID from upload
         side: Which arm to track ('left' or 'right')
         fps: Target FPS for processing (optional)
+        multi_person: Enable multi-person mode (optional)
+        person_id: Target person ID for multi-person mode (optional)
     """
     if job_id not in JOBS:
         raise HTTPException(status_code=404, detail="Job not found")
@@ -177,10 +181,12 @@ async def analyze_video(
         job_id=job_id,
         video_path=job['upload_path'],
         side=side,
-        fps=fps
+        fps=fps,
+        multi_person=multi_person,
+        person_id=person_id
     )
     
-    logger.info(f"Analysis started: {job_id}")
+    logger.info(f"Analysis started: {job_id} (multi_person={multi_person})")
     
     return {
         'job_id': job_id,
@@ -189,7 +195,8 @@ async def analyze_video(
     }
 
 
-def run_analysis(job_id: str, video_path: str, side: str, fps: Optional[int]):
+def run_analysis(job_id: str, video_path: str, side: str, fps: Optional[int], 
+                 multi_person: bool = False, person_id: Optional[int] = None):
     """
     Run analysis in background
     
@@ -198,19 +205,21 @@ def run_analysis(job_id: str, video_path: str, side: str, fps: Optional[int]):
         video_path: Path to video file
         side: Which arm to track
         fps: Target FPS
+        multi_person: Enable multi-person mode
+        person_id: Target person ID (multi-person only)
     """
     job = JOBS[job_id]
     
     try:
-        logger.info(f"Starting analysis for job {job_id}")
+        logger.info(f"Starting analysis for job {job_id} (multi_person={multi_person})")
         
         # Create analyzer
         output_dir = OUTPUT_DIR / job_id
-        analyzer = TennisSwingAnalyzer(video_path, output_dir)
+        analyzer = TennisSwingAnalyzer(video_path, output_dir, multi_person=multi_person)
         
         # Run pipeline
         job['progress'] = 20
-        result = analyzer.run_full_pipeline(side=side, extract_fps=fps)
+        result = analyzer.run_full_pipeline(side=side, extract_fps=fps, target_person_id=person_id)
         
         if result.get('success', False):
             job['status'] = 'completed'
@@ -281,22 +290,89 @@ async def list_models(job_id: str):
     mesh_dir = OUTPUT_DIR / job_id / 'meshes_3d'
     
     if not mesh_dir.exists():
-        raise HTTPException(status_code=404, detail="Mesh directory not found")
+        logger.warning(f"Mesh directory not found for job {job_id}")
+        raise HTTPException(status_code=404, detail="Mesh directory not found. Analysis may not be complete.")
     
-    # List GLB files
-    models = []
-    for model_file in sorted(mesh_dir.glob('*.glb')):
-        models.append({
-            'filename': model_file.name,
-            'size': model_file.stat().st_size,
-            'url': f"/api/download/{job_id}/{model_file.name}"
-        })
+    # List GLB files and parse names
+    import re
+    models_by_frame = {}
+    multi_person = False
+    person_ids = set()
     
-    return {
-        'job_id': job_id,
-        'num_models': len(models),
-        'models': models
-    }
+    glb_files = list(mesh_dir.glob('*.glb'))
+    logger.info(f"Found {len(glb_files)} GLB files for job {job_id}")
+    
+    for model_file in sorted(glb_files):
+        filename = model_file.name
+        logger.debug(f"Processing file: {filename}")
+        
+        # Try to parse multi-person format: frame_NNNNNN_personX.glb
+        match_multi = re.match(r'frame_(\d+)_person(\d+)\.glb', filename)
+        if match_multi:
+            logger.debug(f"Matched multi-person format: {filename}")
+            multi_person = True
+            frame_idx = int(match_multi.group(1))
+            person_id = int(match_multi.group(2))
+            person_ids.add(person_id)
+            
+            if frame_idx not in models_by_frame:
+                models_by_frame[frame_idx] = {}
+            
+            models_by_frame[frame_idx][person_id] = {
+                'filename': filename,
+                'size': model_file.stat().st_size,
+                'url': f"/api/download/{job_id}/{filename}",
+                'person_id': person_id
+            }
+        else:
+            # Try single-person format: frame_NNNNNN.glb
+            match_single = re.match(r'frame_(\d+)\.glb', filename)
+            if match_single:
+                logger.debug(f"Matched single-person format: {filename}")
+                frame_idx = int(match_single.group(1))
+                models_by_frame[frame_idx] = {
+                    'filename': filename,
+                    'size': model_file.stat().st_size,
+                    'url': f"/api/download/{job_id}/{filename}"
+                }
+    
+    # Format response based on mode
+    logger.info(f"Job {job_id}: multi_person={multi_person}, frames={len(models_by_frame)}")
+    
+    if multi_person:
+        # Multi-person: group by frame
+        frames = []
+        for frame_idx in sorted(models_by_frame.keys()):
+            persons = []
+            for person_id in sorted(models_by_frame[frame_idx].keys()):
+                persons.append(models_by_frame[frame_idx][person_id])
+            
+            frames.append({
+                'frame_index': frame_idx,
+                'num_persons': len(persons),
+                'persons': persons
+            })
+        
+        return {
+            'job_id': job_id,
+            'multi_person': True,
+            'num_frames': len(frames),
+            'num_persons': len(person_ids),
+            'person_ids': sorted(list(person_ids)),
+            'frames': frames
+        }
+    else:
+        # Single-person: return flat list
+        models = []
+        for frame_idx in sorted(models_by_frame.keys()):
+            models.append(models_by_frame[frame_idx])
+        
+        return {
+            'job_id': job_id,
+            'multi_person': False,
+            'num_models': len(models),
+            'models': models
+        }
 
 
 @app.get("/api/download/{job_id}/{filename}")

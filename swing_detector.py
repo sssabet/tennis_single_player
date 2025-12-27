@@ -98,22 +98,46 @@ class SwingDetector:
         return savgol_filter(signal, window_length, polyorder)
     
     def extract_wrist_positions(self, poses: List[Optional[Dict]], 
-                                side: str = 'right') -> np.ndarray:
+                                side: str = 'right', person_id: Optional[int] = None) -> np.ndarray:
         """
         Extract wrist positions from pose data
         
         Supports both MediaPipe (2D) and SAM3D Body (3D) formats
+        Supports both single-person and multi-person data
         
         Args:
             poses: List of pose detection results (MediaPipe) or reconstruction results (SAM3D)
+                   Can be List[Dict] for single-person or List[List[Dict]] for multi-person
             side: 'left' or 'right'
+            person_id: If poses is multi-person, extract data for this person ID (None = first person)
         
         Returns:
             Array of shape (n_frames, 3) containing [x, y, z] positions
         """
         positions = []
         
-        for pose in poses:
+        for frame_data in poses:
+            # Handle multi-person data: extract specific person
+            if isinstance(frame_data, list):
+                # Multi-person frame
+                if not frame_data:
+                    # No detections in this frame
+                    pose = None
+                elif person_id is not None:
+                    # Find specific person
+                    pose = None
+                    for p in frame_data:
+                        if p.get('person_id') == person_id:
+                            pose = p
+                            break
+                else:
+                    # Use first person
+                    pose = frame_data[0]
+            else:
+                # Single-person frame
+                pose = frame_data
+            
+            # Now process the single pose
             if pose is None:
                 # Fill missing poses with last known position or zeros
                 if positions:
@@ -207,14 +231,16 @@ class SwingDetector:
         return peaks
     
     def detect_swing_moment(self, poses: List[Optional[Dict]], 
-                          side: str = 'right', track_both: bool = True) -> Optional[Dict]:
+                          side: str = 'right', track_both: bool = True, 
+                          person_id: Optional[int] = None) -> Optional[Dict]:
         """
         Detect the primary swing moment in a sequence of poses
         
         Args:
-            poses: List of pose detection results
+            poses: List of pose detection results (single or multi-person)
             side: Which arm to use as primary ('left' or 'right')
             track_both: If True, track both arms and analyze both
+            person_id: If poses is multi-person, analyze this person (None = first person)
         
         Returns:
             Dictionary with swing information or None
@@ -224,7 +250,7 @@ class SwingDetector:
             return None
         
         # Extract wrist positions for primary arm
-        positions_primary = self.extract_wrist_positions(poses, side=side)
+        positions_primary = self.extract_wrist_positions(poses, side=side, person_id=person_id)
         velocities_primary = self.calculate_velocity(positions_primary)
         
         # Detect peaks for primary arm
@@ -265,7 +291,7 @@ class SwingDetector:
         # Track both arms if requested
         if track_both:
             other_side = 'left' if side == 'right' else 'right'
-            positions_other = self.extract_wrist_positions(poses, side=other_side)
+            positions_other = self.extract_wrist_positions(poses, side=other_side, person_id=person_id)
             velocities_other = self.calculate_velocity(positions_other)
             accelerations_other = self.calculate_acceleration(velocities_other)
             
@@ -310,13 +336,14 @@ class SwingDetector:
         return swing_info
     
     def detect_all_swings(self, poses: List[Optional[Dict]], 
-                         side: str = 'right') -> List[Dict]:
+                         side: str = 'right', person_id: Optional[int] = None) -> List[Dict]:
         """
         Detect all swing moments in a sequence
         
         Args:
-            poses: List of pose detection results
+            poses: List of pose detection results (single or multi-person)
             side: Which arm to track
+            person_id: If poses is multi-person, analyze this person (None = first person)
         
         Returns:
             List of swing information dictionaries
@@ -325,7 +352,7 @@ class SwingDetector:
             return []
         
         # Extract wrist positions and velocities
-        positions = self.extract_wrist_positions(poses, side=side)
+        positions = self.extract_wrist_positions(poses, side=side, person_id=person_id)
         velocities = self.calculate_velocity(positions)
         accelerations = self.calculate_acceleration(velocities)
         

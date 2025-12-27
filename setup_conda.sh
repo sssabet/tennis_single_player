@@ -67,11 +67,14 @@ echo "  conda activate tennis-3d-analysis"
 echo ""
 echo "Next steps:"
 echo "1. Activate environment: conda activate tennis-3d-analysis"
-echo "2. Test installation: python test_system.py"
-echo "3. Analyze a video: python main.py path/to/video.mp4"
+echo "2. Analyze a video: python main.py path/to/video.mp4"
 echo "4. Start web viewer:"
 echo "   - Backend: python viewer/app.py"
 echo "   - Frontend: cd viewer/frontend && npm start"
 echo ""
+
+
+
+
 
 

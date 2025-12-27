@@ -18,7 +18,7 @@ SAM3D_AVAILABLE = sam3d_path.exists() and (sam3d_path / "sam_3d_body").exists()
 if SAM3D_AVAILABLE and str(sam3d_path) not in sys.path:
     sys.path.insert(0, str(sam3d_path))
 
-from config import IMAGE_SIZE, RENDER_RESOLUTION, MODELS_DIR, OUTPUT_DIR
+from config import IMAGE_SIZE, RENDER_RESOLUTION, MODELS_DIR, OUTPUT_DIR, ENABLE_MULTI_PERSON, MAX_PERSONS, MIN_PERSON_CONFIDENCE
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -32,7 +32,8 @@ class SAM3DReconstructor:
     It can be adapted to use different backend models (SAM3D, HMR2.0, 4D-Humans, etc.)
     """
     
-    def __init__(self, model_path: Optional[Path] = None, device: str = 'auto', use_detector: bool = True):
+    def __init__(self, model_path: Optional[Path] = None, device: str = 'auto', use_detector: bool = True, 
+                 multi_person: bool = ENABLE_MULTI_PERSON):
         """
         Initialize 3D reconstructor with real SAM3D Body
         
@@ -40,6 +41,7 @@ class SAM3DReconstructor:
             model_path: Path to model weights
             device: 'cpu', 'cuda', or 'auto'
             use_detector: Whether to use YOLO for person detection
+            multi_person: Enable multi-person reconstruction
         """
         if device == 'auto':
             self.device = 'cuda' if torch.cuda.is_available() else 'cpu'
@@ -54,10 +56,12 @@ class SAM3DReconstructor:
         self.faces = None
         self.detector = None
         self.use_detector = use_detector
+        self.multi_person = multi_person
         
         logger.info(f"SAM3D Body Reconstructor initialized (device={self.device})")
         logger.info(f"Model path: {self.model_path}")
         logger.info(f"Person detector: {'enabled' if use_detector else 'disabled'}")
+        logger.info(f"Multi-person mode: {'enabled' if multi_person else 'disabled'}")
     
     def initialize_model(self):
         """
@@ -159,11 +163,15 @@ class SAM3DReconstructor:
             pose_data: Optional pose data from MediaPipe (provides better bbox)
         
         Returns:
-            Dictionary containing 3D reconstruction data:
+            If multi_person=False: Dictionary containing 3D reconstruction data
+            If multi_person=True: List of dictionaries, one per detected person
+            Each dictionary contains:
             - vertices: 3D mesh vertices  
             - faces: Mesh faces
             - joints: 3D joint positions
             - camera: Camera parameters
+            - bbox: Bounding box
+            - person_id: Person identifier (multi-person only)
         """
         if not self.is_initialized:
             self.initialize_model()
@@ -182,17 +190,32 @@ class SAM3DReconstructor:
             h, w = image_rgb.shape[:2]
             
             # Try YOLO detector first (best results)
+            person_confs = []
             if self.detector is not None:
                 try:
                     results = self.detector(image_rgb, verbose=False, classes=[0])  # class 0 = person
                     if len(results) > 0 and len(results[0].boxes) > 0:
-                        # Get the largest/most confident person detection
                         boxes_data = results[0].boxes.xyxy.cpu().numpy()
                         confs = results[0].boxes.conf.cpu().numpy()
-                        best_idx = np.argmax(confs)
-                        bbox = boxes_data[best_idx]
-                        bboxes = np.array([bbox], dtype=np.float32)
-                        logger.debug(f"Using YOLO bbox: {bbox}, conf={confs[best_idx]:.2f}")
+                        
+                        if self.multi_person:
+                            # Use ALL person detections above confidence threshold
+                            valid_indices = confs >= MIN_PERSON_CONFIDENCE
+                            boxes_data = boxes_data[valid_indices]
+                            confs = confs[valid_indices]
+                            
+                            # Sort by confidence and limit to MAX_PERSONS
+                            sorted_indices = np.argsort(confs)[::-1][:MAX_PERSONS]
+                            bboxes = boxes_data[sorted_indices].astype(np.float32)
+                            person_confs = confs[sorted_indices].tolist()
+                            logger.debug(f"Using YOLO: {len(bboxes)} persons detected")
+                        else:
+                            # Single person mode: use the most confident detection
+                            best_idx = np.argmax(confs)
+                            bbox = boxes_data[best_idx]
+                            bboxes = np.array([bbox], dtype=np.float32)
+                            person_confs = [float(confs[best_idx])]
+                            logger.debug(f"Using YOLO bbox: {bbox}, conf={confs[best_idx]:.2f}")
                     else:
                         raise ValueError("No person detected by YOLO")
                 except Exception as e:
@@ -233,10 +256,9 @@ class SAM3DReconstructor:
             
             if outputs is None or len(outputs) == 0:
                 logger.warning("No body detected by SAM3D Body")
+                if self.multi_person:
+                    return []
                 return self._create_placeholder_reconstruction(image, pose_data)
-            
-            # SAM3D Body returns list of detections, use first one
-            output = outputs[0] if isinstance(outputs, list) else outputs
             
             # Extract reconstruction data (convert tensors to numpy if needed)
             def to_numpy(x):
@@ -244,22 +266,36 @@ class SAM3DReconstructor:
                     return x.cpu().numpy()
                 return np.array(x) if not isinstance(x, np.ndarray) else x
             
-            vertices = to_numpy(output['pred_vertices'])
-            joints = to_numpy(output['pred_keypoints_3d'])
-            cam_t = to_numpy(output['pred_cam_t'])
-            focal_length = float(to_numpy(output['focal_length']))
+            # Process all outputs (multi-person) or just first one (single-person)
+            outputs_to_process = outputs if self.multi_person else [outputs[0] if isinstance(outputs, list) else outputs]
             
-            return {
-                'vertices': vertices,
-                'faces': self.faces,
-                'joints': joints,
-                'camera': {
-                    'focal_length': focal_length,
-                    'translation': cam_t.tolist() if hasattr(cam_t, 'tolist') else list(cam_t)
-                },
-                'is_placeholder': False,
-                'bbox': to_numpy(output['bbox'])
-            }
+            reconstructions = []
+            for person_idx, output in enumerate(outputs_to_process):
+                vertices = to_numpy(output['pred_vertices'])
+                joints = to_numpy(output['pred_keypoints_3d'])
+                cam_t = to_numpy(output['pred_cam_t'])
+                focal_length = float(to_numpy(output['focal_length']))
+                
+                reconstruction = {
+                    'vertices': vertices,
+                    'faces': self.faces,
+                    'joints': joints,
+                    'camera': {
+                        'focal_length': focal_length,
+                        'translation': cam_t.tolist() if hasattr(cam_t, 'tolist') else list(cam_t)
+                    },
+                    'is_placeholder': False,
+                    'bbox': to_numpy(output['bbox']),
+                    'person_id': person_idx,  # Temporary ID (will be updated by tracker)
+                    'confidence': person_confs[person_idx] if person_idx < len(person_confs) else 1.0
+                }
+                reconstructions.append(reconstruction)
+            
+            # Return list for multi-person, single dict for single-person
+            if self.multi_person:
+                return reconstructions
+            else:
+                return reconstructions[0] if reconstructions else self._create_placeholder_reconstruction(image, pose_data)
             
         except Exception as e:
             logger.error(f"SAM3D Body reconstruction failed: {e}")
@@ -276,7 +312,8 @@ class SAM3DReconstructor:
             poses: Optional list of pose data
         
         Returns:
-            List of reconstruction results
+            If multi_person=False: List[Optional[Dict]] - one reconstruction per frame
+            If multi_person=True: List[List[Dict]] - list of persons per frame
         """
         if poses is None:
             poses = [None] * len(images)
@@ -290,9 +327,17 @@ class SAM3DReconstructor:
             reconstructions.append(reconstruction)
             
             if (idx + 1) % 10 == 0:
-                logger.debug(f"Reconstructed {idx + 1}/{len(images)} frames")
+                if self.multi_person:
+                    total_persons = sum(len(r) if isinstance(r, list) else 0 for r in reconstructions)
+                    logger.debug(f"Reconstructed {idx + 1}/{len(images)} frames ({total_persons} total persons)")
+                else:
+                    logger.debug(f"Reconstructed {idx + 1}/{len(images)} frames")
         
-        logger.info(f"Reconstruction complete: {len(reconstructions)} frames")
+        if self.multi_person:
+            total_persons = sum(len(r) if isinstance(r, list) else 0 for r in reconstructions)
+            logger.info(f"Reconstruction complete: {len(reconstructions)} frames, {total_persons} total person instances")
+        else:
+            logger.info(f"Reconstruction complete: {len(reconstructions)} frames")
         
         return reconstructions
     
@@ -425,7 +470,7 @@ class SAM3DReconstructor:
         Export a sequence of meshes
         
         Args:
-            reconstructions: List of reconstruction results
+            reconstructions: List of reconstruction results (single or multi-person)
             output_dir: Output directory
             prefix: Filename prefix
             format: Output format
@@ -436,19 +481,36 @@ class SAM3DReconstructor:
         output_dir.mkdir(parents=True, exist_ok=True)
         saved_paths = []
         
-        logger.info(f"Exporting {len(reconstructions)} meshes...")
+        logger.info(f"Exporting {len(reconstructions)} frames...")
         
-        for idx, reconstruction in enumerate(reconstructions):
+        for frame_idx, reconstruction in enumerate(reconstructions):
             if reconstruction is None:
                 continue
             
-            output_path = output_dir / f"{prefix}_{idx:06d}.{format}"
-            
-            try:
-                path = self.export_mesh(reconstruction, output_path, format)
-                saved_paths.append(path)
-            except Exception as e:
-                logger.warning(f"Failed to export frame {idx}: {e}")
+            # Handle multi-person (list) or single-person (dict)
+            if isinstance(reconstruction, list):
+                # Multi-person: export each person separately
+                for person_idx, person_recon in enumerate(reconstruction):
+                    if person_recon is None:
+                        continue
+                    
+                    person_id = person_recon.get('person_id', person_idx)
+                    output_path = output_dir / f"{prefix}_{frame_idx:06d}_person{person_id}.{format}"
+                    
+                    try:
+                        path = self.export_mesh(person_recon, output_path, format)
+                        saved_paths.append(path)
+                    except Exception as e:
+                        logger.warning(f"Failed to export frame {frame_idx}, person {person_id}: {e}")
+            else:
+                # Single-person: export as before
+                output_path = output_dir / f"{prefix}_{frame_idx:06d}.{format}"
+                
+                try:
+                    path = self.export_mesh(reconstruction, output_path, format)
+                    saved_paths.append(path)
+                except Exception as e:
+                    logger.warning(f"Failed to export frame {frame_idx}: {e}")
         
         logger.info(f"Exported {len(saved_paths)} meshes to {output_dir}")
         
@@ -459,27 +521,57 @@ class SAM3DReconstructor:
         Save reconstruction metadata to JSON
         
         Args:
-            reconstructions: List of reconstruction results
+            reconstructions: List of reconstruction results (single or multi-person)
             output_path: Output JSON path
         """
         metadata = {
             'num_frames': len(reconstructions),
+            'multi_person': self.multi_person,
             'frames': []
         }
         
-        for idx, recon in enumerate(reconstructions):
+        for frame_idx, recon in enumerate(reconstructions):
             if recon is None:
                 continue
             
-            frame_meta = {
-                'frame_index': idx,
-                'num_vertices': len(recon['vertices']),
-                'num_faces': len(recon['faces']),
-                'num_joints': len(recon['joints']),
-                'joints_3d': recon['joints'].tolist() if 'joints' in recon else [],  # Save 3D keypoints!
-                'camera': recon.get('camera', {}),
-                'is_placeholder': recon.get('is_placeholder', False)
-            }
+            # Handle multi-person (list) or single-person (dict)
+            if isinstance(recon, list):
+                # Multi-person frame
+                persons_meta = []
+                for person_recon in recon:
+                    if person_recon is None:
+                        continue
+                    
+                    person_meta = {
+                        'person_id': person_recon.get('person_id', -1),
+                        'num_vertices': len(person_recon['vertices']),
+                        'num_faces': len(person_recon['faces']),
+                        'num_joints': len(person_recon['joints']),
+                        'joints_3d': person_recon['joints'].tolist() if 'joints' in person_recon else [],
+                        'camera': person_recon.get('camera', {}),
+                        'bbox': person_recon.get('bbox', []).tolist() if hasattr(person_recon.get('bbox', []), 'tolist') else person_recon.get('bbox', []),
+                        'confidence': person_recon.get('confidence', 1.0),
+                        'is_placeholder': person_recon.get('is_placeholder', False)
+                    }
+                    persons_meta.append(person_meta)
+                
+                frame_meta = {
+                    'frame_index': frame_idx,
+                    'num_persons': len(persons_meta),
+                    'persons': persons_meta
+                }
+            else:
+                # Single-person frame
+                frame_meta = {
+                    'frame_index': frame_idx,
+                    'num_persons': 1,
+                    'num_vertices': len(recon['vertices']),
+                    'num_faces': len(recon['faces']),
+                    'num_joints': len(recon['joints']),
+                    'joints_3d': recon['joints'].tolist() if 'joints' in recon else [],
+                    'camera': recon.get('camera', {}),
+                    'is_placeholder': recon.get('is_placeholder', False)
+                }
             
             metadata['frames'].append(frame_meta)
         

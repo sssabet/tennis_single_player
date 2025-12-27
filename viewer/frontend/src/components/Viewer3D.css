@@ -134,6 +134,45 @@
   color: #ff6666;
 }
 
+/* Person selector for multi-person mode */
+.person-selector {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 15px;
+  background: rgba(0, 0, 0, 0.3);
+  border-radius: 8px;
+  margin: 10px 20px 0;
+}
+
+.person-selector label {
+  color: #00ff88;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.person-select {
+  padding: 8px 15px;
+  background: rgba(0, 0, 0, 0.5);
+  color: #00ff88;
+  border: 2px solid #00ff88;
+  border-radius: 5px;
+  font-size: 14px;
+  cursor: pointer;
+  transition: all 0.3s ease;
+}
+
+.person-select:hover {
+  background: rgba(0, 255, 136, 0.1);
+  border-color: #00cc6a;
+}
+
+.person-select:focus {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(0, 255, 136, 0.3);
+}
+
 .viewer-controls {
   display: flex;
   align-items: center;
@@ -141,6 +180,7 @@
   padding: 15px 20px;
   background: rgba(0, 0, 0, 0.8);
   border-top: 1px solid #333;
+  flex-wrap: wrap;
 }
 
 .control-button {
@@ -221,6 +261,91 @@
   margin: 0;
 }
 
+.progress-bar-container {
+  width: 200px;
+  height: 6px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 3px;
+  overflow: hidden;
+  margin: 15px 0 5px;
+}
+
+.progress-bar-fill {
+  height: 100%;
+  background: #00ff88;
+  transition: width 0.3s ease;
+  box-shadow: 0 0 10px rgba(0, 255, 136, 0.5);
+}
+
+.progress-text {
+  color: #00ff88;
+  font-size: 0.9rem;
+  margin-top: 5px;
+}
+
+.playback-controls {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.play-button {
+  min-width: 100px;
+}
+
+.speed-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.speed-label {
+  color: #aaa;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.speed-select {
+  padding: 6px 12px;
+  background: rgba(0, 0, 0, 0.5);
+  color: #00ff88;
+  border: 1px solid #00ff88;
+  border-radius: 5px;
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: all 0.3s ease;
+}
+
+.speed-select:hover:not(:disabled) {
+  background: rgba(0, 255, 136, 0.1);
+  border-color: #00cc6a;
+}
+
+.speed-select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.loop-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #aaa;
+  font-size: 0.85rem;
+  cursor: pointer;
+  user-select: none;
+}
+
+.loop-checkbox input[type="checkbox"] {
+  cursor: pointer;
+  accent-color: #00ff88;
+}
+
+.loop-checkbox:has(input:disabled) {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 @media (max-width: 1200px) {
   .viewer-split {
     grid-template-columns: 1fr;
@@ -232,5 +357,3 @@
     min-height: 300px;
   }
 }
-
-

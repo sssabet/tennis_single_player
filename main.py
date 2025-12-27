@@ -10,11 +10,12 @@ import json
 import time
 import numpy as np
 
-from config import OUTPUT_DIR, TEMP_DIR
+from config import OUTPUT_DIR, TEMP_DIR, ENABLE_MULTI_PERSON
 from video_processor import VideoProcessor
 from pose_detector import PoseDetector
 from swing_detector import SwingDetector
 from sam3d_reconstructor import SAM3DReconstructor
+from person_tracker import PersonTracker, extract_person_by_id
 
 logging.basicConfig(
     level=logging.INFO,
@@ -26,42 +27,50 @@ logger = logging.getLogger(__name__)
 class TennisSwingAnalyzer:
     """Main pipeline for analyzing tennis swing videos"""
     
-    def __init__(self, video_path: str, output_dir: Optional[Path] = None):
+    def __init__(self, video_path: str, output_dir: Optional[Path] = None, 
+                 multi_person: bool = ENABLE_MULTI_PERSON):
         """
         Initialize analyzer
         
         Args:
             video_path: Path to input video
             output_dir: Output directory for results
+            multi_person: Enable multi-person detection and reconstruction
         """
         self.video_path = Path(video_path)
         self.output_dir = output_dir or OUTPUT_DIR / self.video_path.stem
         self.output_dir.mkdir(parents=True, exist_ok=True)
+        self.multi_person = multi_person
         
         logger.info(f"Tennis Swing Analyzer initialized")
         logger.info(f"Video: {self.video_path}")
         logger.info(f"Output: {self.output_dir}")
+        logger.info(f"Multi-person mode: {'enabled' if multi_person else 'disabled'}")
         
         # Initialize components
         self.video_processor = None
         self.pose_detector = None
         self.swing_detector = None
         self.reconstructor = None
+        self.person_tracker = None
         
         # Store results
         self.frames = None
         self.poses = None
         self.swing_info = None
         self.reconstructions = None
+        self.tracked_persons = None
     
     def run_full_pipeline(self, side: str = 'right', 
-                         extract_fps: Optional[int] = None) -> dict:
+                         extract_fps: Optional[int] = None,
+                         target_person_id: Optional[int] = None) -> dict:
         """
         Run complete analysis pipeline
         
         Args:
             side: Which arm to track ('left' or 'right')
             extract_fps: FPS for frame extraction (None = use video FPS)
+            target_person_id: In multi-person mode, analyze this person (None = auto-select)
         
         Returns:
             Dictionary with analysis results
@@ -82,20 +91,63 @@ class TennisSwingAnalyzer:
         
         # Step 2: Detect poses
         logger.info("\n[2/6] Detecting poses...")
-        self.pose_detector = PoseDetector()
+        logger.info(f"Multi-person mode: {self.multi_person}")
+        self.pose_detector = PoseDetector(multi_person=self.multi_person)
         self.poses = self.pose_detector.process_video_frames(self.frames)
         
-        detected_count = sum(1 for p in self.poses if p is not None)
-        logger.info(f"Detected poses in {detected_count}/{len(self.poses)} frames")
+        if self.multi_person:
+            total_detections = sum(len(p) if isinstance(p, list) else 0 for p in self.poses)
+            logger.info(f"Detected {total_detections} person instances across {len(self.poses)} frames")
+            
+            # Log breakdown per frame for debugging
+            frame_breakdown = {}
+            for frame_idx, frame_poses in enumerate(self.poses):
+                if isinstance(frame_poses, list):
+                    num_persons = len(frame_poses)
+                    frame_breakdown[num_persons] = frame_breakdown.get(num_persons, 0) + 1
+            logger.info(f"Person count breakdown: {frame_breakdown}")
+            
+            if total_detections == 0:
+                logger.error("No people detected! Check video quality and visibility.")
+                return {'success': False, 'error': 'No people detected'}
+        else:
+            detected_count = sum(1 for p in self.poses if p is not None)
+            logger.info(f"Detected poses in {detected_count}/{len(self.poses)} frames")
+            
+            if detected_count == 0:
+                logger.error("No poses detected! Check video quality and visibility.")
+                return {'success': False, 'error': 'No poses detected'}
         
-        if detected_count == 0:
-            logger.error("No poses detected! Check video quality and visibility.")
-            return {'success': False, 'error': 'No poses detected'}
+        # Step 2b: Track persons (multi-person mode only)
+        if self.multi_person:
+            logger.info("\n[2b/6] Tracking persons across frames...")
+            self.person_tracker = PersonTracker()
+            
+            # Track poses (if we have bbox info)
+            pose_has_bbox = any(
+                isinstance(frame_poses, list) and 
+                any(p.get('bbox') is not None for p in frame_poses)
+                for frame_poses in self.poses
+            )
+            
+            if pose_has_bbox:
+                self.poses = self.person_tracker.track_sequence(self.poses)
+                track_stats = self.person_tracker.get_track_statistics()
+                logger.info(f"Tracked {track_stats['num_persons']} unique persons")
+                
+                # Auto-select target person if not specified
+                if target_person_id is None and track_stats['num_persons'] > 0:
+                    # Select person with most frames
+                    best_person = max(track_stats['persons'], key=lambda p: p['num_frames'])
+                    target_person_id = best_person['person_id']
+                    logger.info(f"Auto-selected person {target_person_id} (appears in {best_person['num_frames']} frames)")
         
         # Step 3: Detect swing moment (track both arms)
         logger.info("\n[3/6] Detecting swing moment...")
         self.swing_detector = SwingDetector(fps=self.video_processor.fps)
-        self.swing_info = self.swing_detector.detect_swing_moment(self.poses, side=side, track_both=True)
+        self.swing_info = self.swing_detector.detect_swing_moment(
+            self.poses, side=side, track_both=True, person_id=target_person_id
+        )
         
         if self.swing_info is None:
             logger.error("No swing detected! Try adjusting detection parameters.")
@@ -106,7 +158,7 @@ class TennisSwingAnalyzer:
         logger.info(f"Velocity: {self.swing_info['max_velocity']:.2f}")
         
         # Save velocity profile visualization (both arms if tracked)
-        positions = self.swing_detector.extract_wrist_positions(self.poses, side=side)
+        positions = self.swing_detector.extract_wrist_positions(self.poses, side=side, person_id=target_person_id)
         velocities = self.swing_detector.calculate_velocity(positions)
         peaks = self.swing_detector.detect_swing_peaks(velocities)
         
@@ -114,7 +166,9 @@ class TennisSwingAnalyzer:
         velocities_other = None
         if self.swing_info and self.swing_info.get('both_arms_tracked'):
             other_side = 'left' if side == 'right' else 'right'
-            positions_other = self.swing_detector.extract_wrist_positions(self.poses, side=other_side)
+            positions_other = self.swing_detector.extract_wrist_positions(
+                self.poses, side=other_side, person_id=target_person_id
+            )
             velocities_other = self.swing_detector.calculate_velocity(positions_other)
         
         velocity_plot_path = self.output_dir / 'velocity_profile.png'
@@ -141,17 +195,29 @@ class TennisSwingAnalyzer:
         
         # Step 5: 3D Reconstruction
         logger.info("\n[5/6] Performing 3D reconstruction...")
-        self.reconstructor = SAM3DReconstructor()
+        self.reconstructor = SAM3DReconstructor(multi_person=self.multi_person)
         self.reconstructions = self.reconstructor.reconstruct_sequence(
             swing_frames, swing_poses
         )
+        
+        # Step 5a: Track persons in reconstruction (multi-person mode)
+        if self.multi_person and self.reconstructions:
+            logger.info("\n[5a/6] Tracking persons in 3D reconstructions...")
+            recon_tracker = PersonTracker()
+            self.reconstructions = recon_tracker.track_sequence(self.reconstructions)
+            
+            # Match IDs with pose tracker if available
+            if self.person_tracker is not None:
+                # Store tracked results
+                self.tracked_persons = recon_tracker.get_all_person_ids()
+                logger.info(f"Tracked {len(self.tracked_persons)} persons in 3D reconstructions")
         
         # Step 5b: Re-detect swing using accurate SAM3D 3D keypoints (both arms)
         logger.info("\n[5b/6] Re-analyzing swing with SAM3D 3D keypoints...")
         if self.reconstructions and any(r is not None for r in self.reconstructions):
             # Use SAM3D 3D keypoints for more accurate swing detection (both arms)
             swing_info_3d = self.swing_detector.detect_swing_moment(
-                self.reconstructions, side=side, track_both=True
+                self.reconstructions, side=side, track_both=True, person_id=target_person_id
             )
             if swing_info_3d:
                 logger.info(f"3D Swing analysis: peak at frame {swing_info_3d['peak_frame']}, "
@@ -163,7 +229,14 @@ class TennisSwingAnalyzer:
                     'max_acceleration_3d': swing_info_3d['max_acceleration']
                 })
         
-        logger.info(f"Reconstructed {len(self.reconstructions)} 3D poses")
+        if self.multi_person:
+            total_meshes = sum(
+                len(r) if isinstance(r, list) else 0 
+                for r in self.reconstructions
+            )
+            logger.info(f"Reconstructed {total_meshes} 3D poses across {len(self.reconstructions)} frames")
+        else:
+            logger.info(f"Reconstructed {len(self.reconstructions)} 3D poses")
         
         # Export 3D meshes
         mesh_dir = self.output_dir / 'meshes_3d'
@@ -177,7 +250,7 @@ class TennisSwingAnalyzer:
         
         # Step 6: Generate analysis report
         logger.info("\n[6/6] Generating analysis report...")
-        report = self._generate_report(video_info, swing_frames, mesh_paths)
+        report = self._generate_report(video_info, swing_frames, mesh_paths, target_person_id)
         
         # Save report
         report_path = self.output_dir / 'analysis_report.json'
@@ -198,7 +271,7 @@ class TennisSwingAnalyzer:
         return report
     
     def _generate_report(self, video_info: dict, swing_frames: list, 
-                        mesh_paths: list) -> dict:
+                        mesh_paths: list, target_person_id: Optional[int] = None) -> dict:
         """
         Generate analysis report
         
@@ -256,7 +329,8 @@ class TennisSwingAnalyzer:
                 'num_frames': len(swing_frames),
                 'num_meshes_exported': len(mesh_paths),
                 'mesh_format': 'glb',
-                'mesh_directory': str(self.output_dir / 'meshes_3d')
+                'mesh_directory': str(self.output_dir / 'meshes_3d'),
+                'multi_person': self.multi_person
             },
             'outputs': {
                 'swing_frames_dir': str(self.output_dir / 'swing_frames'),
@@ -265,6 +339,15 @@ class TennisSwingAnalyzer:
                 'report': str(self.output_dir / 'analysis_report.json')
             }
         }
+        
+        # Add multi-person tracking info
+        if self.multi_person and self.person_tracker:
+            track_stats = self.person_tracker.get_track_statistics()
+            report['multi_person_tracking'] = {
+                'num_persons_detected': track_stats['num_persons'],
+                'target_person_id': target_person_id,
+                'persons': track_stats['persons']
+            }
         
         # Convert entire report to ensure all numpy types are converted
         report = to_json_serializable(report)
@@ -331,6 +414,23 @@ def main():
         action='store_true',
         help='Generate pose visualization images'
     )
+    parser.add_argument(
+        '--multi-person',
+        action='store_true',
+        default=None,
+        help='Enable multi-person detection and reconstruction'
+    )
+    parser.add_argument(
+        '--single-person',
+        action='store_true',
+        help='Force single-person mode (disable multi-person)'
+    )
+    parser.add_argument(
+        '--person-id',
+        type=int,
+        default=None,
+        help='In multi-person mode, analyze specific person ID'
+    )
     
     args = parser.parse_args()
     
@@ -339,16 +439,25 @@ def main():
         logger.error(f"Video file not found: {args.video_path}")
         return 1
     
+    # Determine multi-person mode
+    multi_person = ENABLE_MULTI_PERSON
+    if args.single_person:
+        multi_person = False
+    elif args.multi_person:
+        multi_person = True
+    
     # Run analysis
     try:
         analyzer = TennisSwingAnalyzer(
             args.video_path,
-            output_dir=Path(args.output_dir) if args.output_dir else None
+            output_dir=Path(args.output_dir) if args.output_dir else None,
+            multi_person=multi_person
         )
         
         result = analyzer.run_full_pipeline(
             side=args.side,
-            extract_fps=args.fps
+            extract_fps=args.fps,
+            target_person_id=args.person_id
         )
         
         if not result.get('success', False):

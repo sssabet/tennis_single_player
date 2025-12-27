@@ -8,6 +8,8 @@ function App() {
   const [currentJob, setCurrentJob] = useState(null);
   const [analysisResults, setAnalysisResults] = useState(null);
   const [models, setModels] = useState([]);
+  const [frames, setFrames] = useState(null);
+  const [multiPerson, setMultiPerson] = useState(false);
   const [currentFrameIndex, setCurrentFrameIndex] = useState(0);
 
   const handleAnalysisComplete = (jobId, results) => {
@@ -18,19 +20,33 @@ function App() {
     fetch(`/api/models/${jobId}`)
       .then(res => res.json())
       .then(data => {
-        if (data.models) {
-          setModels(data.models);
-          setCurrentFrameIndex(0);
+        console.log('API response:', data);  // Debug logging
+        
+        if (data.multi_person) {
+          // Multi-person mode
+          console.log('Multi-person mode detected, frames:', data.frames?.length);
+          setMultiPerson(true);
+          setFrames(data.frames || []);
+          setModels([]);
+        } else {
+          // Single-person mode
+          console.log('Single-person mode detected, models:', data.models?.length);
+          setMultiPerson(false);
+          setModels(data.models || []);
+          setFrames(null);
         }
+        setCurrentFrameIndex(0);
       })
-      .catch(err => console.error('Failed to fetch models:', err));
+      .catch(err => {
+        console.error('Failed to fetch models:', err);
+        console.error('Error details:', err.message);
+      });
   };
 
   return (
     <div className="App">
       <header className="App-header">
-        <h1>🎾 Tennis Swing 3D Analyzer</h1>
-        <p>Analyze tennis swings with AI-powered 3D reconstruction</p>
+        <h1>Tennis Swing 3D Reconstruction</h1>
       </header>
       
       <div className="App-container">
@@ -42,6 +58,8 @@ function App() {
               <Viewer3D 
                 jobId={currentJob}
                 models={models}
+                frames={frames}
+                multiPerson={multiPerson}
                 currentFrameIndex={currentFrameIndex}
                 onFrameChange={setCurrentFrameIndex}
               />
@@ -57,6 +75,8 @@ function App() {
                   setCurrentJob(null);
                   setAnalysisResults(null);
                   setModels([]);
+                  setFrames(null);
+                  setMultiPerson(false);
                   setCurrentFrameIndex(0);
                 }}
               />

@@ -46,11 +46,13 @@ temp/*
 logs/
 *.log
 
-# Video files - ignore large videos in data/ and outputs/
-# Test videos in video/ directory can be committed if small
+# Video files - ignore large videos in data/ and outputs/, but allow test videos in video/
 data/*.mp4
 data/*.avi
 data/*.mov
+video/*.mp4
+video/*.avi
+video/*.mov
 outputs/**/*.mp4
 outputs/**/*.avi
 outputs/**/*.mov

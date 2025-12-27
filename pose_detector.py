@@ -7,7 +7,7 @@ import numpy as np
 from typing import List, Dict, Optional, Tuple
 import logging
 
-from config import POSE_CONFIDENCE_THRESHOLD, MIN_DETECTION_CONFIDENCE, MIN_TRACKING_CONFIDENCE
+from config import POSE_CONFIDENCE_THRESHOLD, MIN_DETECTION_CONFIDENCE, MIN_TRACKING_CONFIDENCE, ENABLE_MULTI_PERSON, MAX_PERSONS, MIN_PERSON_CONFIDENCE
 
 # MediaPipe imports - handle version differences
 try:
@@ -46,8 +46,16 @@ class PoseDetector:
         31: 'left_foot_index', 32: 'right_foot_index'
     }
     
-    def __init__(self):
-        """Initialize MediaPipe pose detector"""
+    def __init__(self, multi_person: bool = ENABLE_MULTI_PERSON):
+        """
+        Initialize MediaPipe pose detector
+        
+        Args:
+            multi_person: Enable multi-person detection (uses YOLO for person detection)
+        """
+        self.multi_person = multi_person
+        self.detector = None  # YOLO detector for multi-person mode
+        
         if MEDIAPIPE_NEW_API:
             # New API (0.10+) - simpler initialization
             try:
@@ -59,15 +67,17 @@ class PoseDetector:
                 self.mp_drawing = mp_drawing
                 self.mp_drawing_styles = mp_drawing_styles
                 
+                # Use static_image_mode=True for multi-person (processes crops independently)
                 self.pose = self.mp_pose.Pose(
-                    static_image_mode=False,
+                    static_image_mode=self.multi_person,  # True for multi-person
                     model_complexity=2,
-                    smooth_landmarks=True,
+                    smooth_landmarks=not self.multi_person,  # Disable smoothing for static mode
                     enable_segmentation=False,
                     min_detection_confidence=MIN_DETECTION_CONFIDENCE,
                     min_tracking_confidence=MIN_TRACKING_CONFIDENCE
                 )
-                logger.info("MediaPipe Pose initialized (new API)")
+                mode = "static" if self.multi_person else "tracking"
+                logger.info(f"MediaPipe Pose initialized (new API, {mode} mode)")
             except Exception as e:
                 logger.warning(f"New API failed, using basic mode: {e}")
                 # Fallback to basic implementation
@@ -82,16 +92,30 @@ class PoseDetector:
             self.mp_drawing = mp.solutions.drawing_utils
             self.mp_drawing_styles = mp.solutions.drawing_styles
             
+            # Use static_image_mode=True for multi-person (processes crops independently)
             self.pose = self.mp_pose.Pose(
-                static_image_mode=False,
+                static_image_mode=self.multi_person,  # True for multi-person
                 model_complexity=2,
-                smooth_landmarks=True,
+                smooth_landmarks=not self.multi_person,  # Disable smoothing for static mode
                 enable_segmentation=False,
                 smooth_segmentation=False,
                 min_detection_confidence=MIN_DETECTION_CONFIDENCE,
                 min_tracking_confidence=MIN_TRACKING_CONFIDENCE
             )
-            logger.info("MediaPipe Pose initialized (legacy API)")
+            mode = "static" if self.multi_person else "tracking"
+            logger.info(f"MediaPipe Pose initialized (legacy API, {mode} mode)")
+        
+        # Initialize YOLO detector for multi-person mode
+        if self.multi_person:
+            try:
+                from ultralytics import YOLO
+                self.detector = YOLO('yolov8n.pt')  # Nano model (fast)
+                logger.info("Multi-person mode enabled with YOLO detector")
+            except Exception as e:
+                logger.warning(f"Could not load YOLO detector for multi-person mode: {e}")
+                logger.warning("Falling back to single-person mode")
+                self.multi_person = False
+                self.detector = None
     
     def detect_pose(self, frame: np.ndarray) -> Optional[Dict]:
         """
@@ -101,7 +125,23 @@ class PoseDetector:
             frame: Input frame (BGR format from OpenCV)
         
         Returns:
-            Dictionary containing landmarks and metadata, or None if no pose detected
+            If multi_person=False: Dictionary containing landmarks or None
+            If multi_person=True: List of dictionaries, one per person
+        """
+        if self.multi_person:
+            return self._detect_multi_person_pose(frame)
+        else:
+            return self._detect_single_person_pose(frame)
+    
+    def _detect_single_person_pose(self, frame: np.ndarray) -> Optional[Dict]:
+        """
+        Detect pose for single person in frame
+        
+        Args:
+            frame: Input frame (BGR format)
+        
+        Returns:
+            Dictionary containing landmarks or None
         """
         if self.pose is None:
             # Basic mode - return None (no detection available)
@@ -138,6 +178,104 @@ class PoseDetector:
             logger.debug(f"Pose detection failed: {e}")
             return None
     
+    def _detect_multi_person_pose(self, frame: np.ndarray) -> List[Dict]:
+        """
+        Detect poses for multiple people in frame using YOLO + MediaPipe
+        
+        Args:
+            frame: Input frame (BGR format)
+        
+        Returns:
+            List of pose dictionaries
+        """
+        if self.detector is None or self.pose is None:
+            return []
+        
+        try:
+            # Detect people with YOLO
+            results = self.detector(frame, verbose=False, classes=[0])  # class 0 = person
+            
+            if len(results) == 0 or len(results[0].boxes) == 0:
+                return []
+            
+            boxes_data = results[0].boxes.xyxy.cpu().numpy()
+            confs = results[0].boxes.conf.cpu().numpy()
+            
+            # Filter by confidence and limit
+            valid_indices = confs >= MIN_PERSON_CONFIDENCE
+            boxes_data = boxes_data[valid_indices]
+            confs = confs[valid_indices]
+            
+            # Sort by confidence and limit to MAX_PERSONS
+            sorted_indices = np.argsort(confs)[::-1][:MAX_PERSONS]
+            boxes = boxes_data[sorted_indices]
+            confidences = confs[sorted_indices]
+            
+            logger.debug(f"Multi-person: YOLO detected {len(boxes)} people")
+            
+            # Run MediaPipe on each person crop
+            poses = []
+            h, w = frame.shape[:2]
+            
+            for bbox, conf in zip(boxes, confidences):
+                x1, y1, x2, y2 = map(int, bbox)
+                
+                # Ensure bbox is within image bounds
+                x1 = max(0, x1)
+                y1 = max(0, y1)
+                x2 = min(w, x2)
+                y2 = min(h, y2)
+                
+                if x2 <= x1 or y2 <= y1:
+                    continue
+                
+                # Crop person region
+                person_crop = frame[y1:y2, x1:x2]
+                
+                # Run MediaPipe on crop
+                crop_rgb = cv2.cvtColor(person_crop, cv2.COLOR_BGR2RGB)
+                mp_results = self.pose.process(crop_rgb)
+                
+                if not mp_results.pose_landmarks:
+                    logger.debug(f"Multi-person: MediaPipe failed for person at bbox {bbox}")
+                    continue
+                
+                # Extract landmarks and adjust coordinates to full image space
+                landmarks = []
+                crop_h, crop_w = person_crop.shape[:2]
+                
+                for idx, landmark in enumerate(mp_results.pose_landmarks.landmark):
+                    # Convert from crop coordinates to full image coordinates
+                    abs_x = (landmark.x * crop_w + x1) / w
+                    abs_y = (landmark.y * crop_h + y1) / h
+                    
+                    landmarks.append({
+                        'id': idx,
+                        'name': self.LANDMARK_NAMES.get(idx, f'landmark_{idx}'),
+                        'x': abs_x,  # Normalized [0, 1] in full image
+                        'y': abs_y,  # Normalized [0, 1] in full image
+                        'z': landmark.z,  # Depth (relative to hips)
+                        'visibility': landmark.visibility
+                    })
+                
+                pose_data = {
+                    'landmarks': landmarks,
+                    'landmarks_raw': mp_results.pose_landmarks,
+                    'world_landmarks': mp_results.pose_world_landmarks,
+                    'bbox': bbox,
+                    'confidence': float(conf),
+                    'person_id': -1  # Will be assigned by tracker
+                }
+                
+                poses.append(pose_data)
+            
+            logger.debug(f"Multi-person: Successfully detected {len(poses)} poses")
+            return poses
+            
+        except Exception as e:
+            logger.debug(f"Multi-person pose detection failed: {e}")
+            return []
+    
     def process_video_frames(self, frames: List[np.ndarray]) -> List[Optional[Dict]]:
         """
         Process multiple frames and extract poses
@@ -146,7 +284,8 @@ class PoseDetector:
             frames: List of video frames
         
         Returns:
-            List of pose data for each frame
+            If multi_person=False: List of pose dictionaries (one per frame)
+            If multi_person=True: List of lists (multiple poses per frame)
         """
         poses = []
         
@@ -159,8 +298,12 @@ class PoseDetector:
             if (idx + 1) % 10 == 0:
                 logger.debug(f"Processed {idx + 1}/{len(frames)} frames")
         
-        detected_count = sum(1 for p in poses if p is not None)
-        logger.info(f"Detected poses in {detected_count}/{len(frames)} frames")
+        if self.multi_person:
+            total_detections = sum(len(p) if isinstance(p, list) else 0 for p in poses)
+            logger.info(f"Detected {total_detections} person instances across {len(frames)} frames")
+        else:
+            detected_count = sum(1 for p in poses if p is not None)
+            logger.info(f"Detected poses in {detected_count}/{len(frames)} frames")
         
         return poses
     

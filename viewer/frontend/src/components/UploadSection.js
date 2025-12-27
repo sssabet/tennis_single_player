@@ -10,6 +10,7 @@ function UploadSection({ onAnalysisComplete }) {
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [side, setSide] = useState('right');
+  const [multiPerson, setMultiPerson] = useState(true);  // Default to true (matches backend config)
 
   const handleFileChange = (e) => {
     const selectedFile = e.target.files[0];
@@ -48,7 +49,7 @@ function UploadSection({ onAnalysisComplete }) {
 
       // Start analysis
       await axios.post(`/api/analyze/${jobId}`, null, {
-        params: { side }
+        params: { side, multi_person: multiPerson }
       });
 
       setStatus('Analyzing swing...');
@@ -131,16 +132,14 @@ function UploadSection({ onAnalysisComplete }) {
 
         <div className="options">
           <label className="option-label">
-            Track arm:
-            <select 
-              value={side} 
-              onChange={(e) => setSide(e.target.value)}
+            <input 
+              type="checkbox"
+              checked={multiPerson}
+              onChange={(e) => setMultiPerson(e.target.checked)}
               disabled={uploading || analyzing}
-              className="option-select"
-            >
-              <option value="right">Right</option>
-              <option value="left">Left</option>
-            </select>
+              style={{ marginRight: '8px' }}
+            />
+            Multi-person mode
           </label>
         </div>
 
@@ -167,13 +166,11 @@ function UploadSection({ onAnalysisComplete }) {
           disabled={!file || uploading || analyzing}
           className="upload-button"
         >
-          {uploading || analyzing ? 'Processing...' : 'Analyze Swing'}
+          {uploading || analyzing ? 'Processing...' : 'Reconstruct'}
         </button>
 
         <div className="upload-info">
-          <p>Supported formats: MP4, AVI, MOV</p>
-          <p>Max size: 500 MB</p>
-          <p>Best results: Side view, clear visibility, 30+ FPS</p>
+          <p>Please send a short video. Not working for long videos.</p>
         </div>
       </div>
     </div>
