@@ -293,6 +293,16 @@ async def list_models(job_id: str):
         logger.warning(f"Mesh directory not found for job {job_id}")
         raise HTTPException(status_code=404, detail="Mesh directory not found. Analysis may not be complete.")
     
+    # Load reconstruction metadata if available (contains bbox and camera info)
+    metadata_path = mesh_dir / 'reconstruction_metadata.json'
+    metadata = None
+    if metadata_path.exists():
+        try:
+            with open(metadata_path, 'r') as f:
+                metadata = json.load(f)
+        except Exception as e:
+            logger.warning(f"Failed to load metadata: {e}")
+    
     # List GLB files and parse names
     import re
     models_by_frame = {}
@@ -318,11 +328,25 @@ async def list_models(job_id: str):
             if frame_idx not in models_by_frame:
                 models_by_frame[frame_idx] = {}
             
+            # Get bbox and camera data from metadata if available
+            bbox = None
+            camera = None
+            if metadata and 'frames' in metadata:
+                for frame_meta in metadata['frames']:
+                    if frame_meta.get('frame_index') == frame_idx and 'persons' in frame_meta:
+                        for person_meta in frame_meta['persons']:
+                            if person_meta.get('person_id') == person_id:
+                                bbox = person_meta.get('bbox')
+                                camera = person_meta.get('camera')
+                                break
+            
             models_by_frame[frame_idx][person_id] = {
                 'filename': filename,
                 'size': model_file.stat().st_size,
                 'url': f"/api/download/{job_id}/{filename}",
-                'person_id': person_id
+                'person_id': person_id,
+                'bbox': bbox,
+                'camera': camera
             }
         else:
             # Try single-person format: frame_NNNNNN.glb
@@ -330,22 +354,60 @@ async def list_models(job_id: str):
             if match_single:
                 logger.debug(f"Matched single-person format: {filename}")
                 frame_idx = int(match_single.group(1))
+                
+                # Get camera data from metadata if available
+                camera = None
+                if metadata and 'frames' in metadata:
+                    for frame_meta in metadata['frames']:
+                        if frame_meta.get('frame_index') == frame_idx:
+                            camera = frame_meta.get('camera')
+                            break
+                
                 models_by_frame[frame_idx] = {
                     'filename': filename,
                     'size': model_file.stat().st_size,
-                    'url': f"/api/download/{job_id}/{filename}"
+                    'url': f"/api/download/{job_id}/{filename}",
+                    'camera': camera
                 }
     
+    # Get video dimensions if available
+    video_width = 1920  # default
+    video_height = 1080  # default
+    if job.get('results') and job['results'].get('video_info'):
+        video_width = job['results']['video_info'].get('width', 1920)
+        video_height = job['results']['video_info'].get('height', 1080)
+    
     # Format response based on mode
-    logger.info(f"Job {job_id}: multi_person={multi_person}, frames={len(models_by_frame)}")
+    logger.info(f"Job {job_id}: multi_person={multi_person}, frames={len(models_by_frame)}, video_size={video_width}x{video_height}")
     
     if multi_person:
         # Multi-person: group by frame
         frames = []
         for frame_idx in sorted(models_by_frame.keys()):
             persons = []
-            for person_id in sorted(models_by_frame[frame_idx].keys()):
-                persons.append(models_by_frame[frame_idx][person_id])
+            # Collect all persons for this frame
+            for person_id in models_by_frame[frame_idx].keys():
+                person_data = models_by_frame[frame_idx][person_id]
+                persons.append(person_data)
+            
+            # Sort persons by bbox x-coordinate (left to right) for consistent visual ordering
+            # This ensures persons appear in the same order as they appear in the video
+            def get_bbox_x(person):
+                bbox = person.get('bbox')
+                if bbox and len(bbox) >= 2:
+                    return bbox[0]  # x_min (left edge)
+                return float('inf')  # Put persons without bbox at the end
+            
+            persons.sort(key=get_bbox_x)
+            
+            # Log for debugging
+            for person_data in persons:
+                logger.debug(f"Frame {frame_idx}, Person {person_data.get('person_id')}: bbox={person_data.get('bbox')}, url={person_data.get('url')}")
+            
+            # Verify bbox data is present
+            bbox_count = sum(1 for p in persons if p.get('bbox') is not None)
+            if bbox_count < len(persons):
+                logger.warning(f"Frame {frame_idx}: {len(persons)} persons but only {bbox_count} have bbox data")
             
             frames.append({
                 'frame_index': frame_idx,
@@ -359,7 +421,9 @@ async def list_models(job_id: str):
             'num_frames': len(frames),
             'num_persons': len(person_ids),
             'person_ids': sorted(list(person_ids)),
-            'frames': frames
+            'frames': frames,
+            'video_width': video_width,
+            'video_height': video_height
         }
     else:
         # Single-person: return flat list
@@ -371,7 +435,9 @@ async def list_models(job_id: str):
             'job_id': job_id,
             'multi_person': False,
             'num_models': len(models),
-            'models': models
+            'models': models,
+            'video_width': video_width,
+            'video_height': video_height
         }
 
 

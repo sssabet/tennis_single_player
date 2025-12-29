@@ -11,6 +11,8 @@ function App() {
   const [frames, setFrames] = useState(null);
   const [multiPerson, setMultiPerson] = useState(false);
   const [currentFrameIndex, setCurrentFrameIndex] = useState(0);
+  const [videoWidth, setVideoWidth] = useState(1920);
+  const [videoHeight, setVideoHeight] = useState(1080);
 
   const handleAnalysisComplete = (jobId, results) => {
     setCurrentJob(jobId);
@@ -35,6 +37,16 @@ function App() {
           setModels(data.models || []);
           setFrames(null);
         }
+        
+        // Set video dimensions from API response
+        if (data.video_width && data.video_height) {
+          console.log(`Video dimensions: ${data.video_width}x${data.video_height}`);
+          setVideoWidth(data.video_width);
+          setVideoHeight(data.video_height);
+        } else {
+          console.warn('Video dimensions not provided, using default 1920x1080');
+        }
+        
         setCurrentFrameIndex(0);
       })
       .catch(err => {
@@ -62,6 +74,8 @@ function App() {
                 multiPerson={multiPerson}
                 currentFrameIndex={currentFrameIndex}
                 onFrameChange={setCurrentFrameIndex}
+                videoWidth={videoWidth}
+                videoHeight={videoHeight}
               />
             </div>
             

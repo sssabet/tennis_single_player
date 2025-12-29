@@ -276,6 +276,17 @@ class SAM3DReconstructor:
                 cam_t = to_numpy(output['pred_cam_t'])
                 focal_length = float(to_numpy(output['focal_length']))
                 
+                # Use the INPUT bbox (from YOLO/MediaPipe), not the output bbox from SAM3D
+                # The output bbox might be modified by SAM3D, but we want the original detection bbox
+                # for correct positioning in the scene
+                if person_idx < len(bboxes):
+                    input_bbox = bboxes[person_idx].copy() if hasattr(bboxes[person_idx], 'copy') else bboxes[person_idx]
+                    logger.debug(f"Frame reconstruction: person_idx={person_idx}, using input bbox={input_bbox}")
+                else:
+                    # Fallback to output bbox if input bbox not available
+                    input_bbox = to_numpy(output.get('bbox', [0, 0, w, h]))
+                    logger.warning(f"Frame reconstruction: person_idx={person_idx}, input bbox not available, using output bbox={input_bbox}")
+                
                 reconstruction = {
                     'vertices': vertices,
                     'faces': self.faces,
@@ -285,7 +296,7 @@ class SAM3DReconstructor:
                         'translation': cam_t.tolist() if hasattr(cam_t, 'tolist') else list(cam_t)
                     },
                     'is_placeholder': False,
-                    'bbox': to_numpy(output['bbox']),
+                    'bbox': input_bbox,  # Use original input bbox for correct positioning
                     'person_id': person_idx,  # Temporary ID (will be updated by tracker)
                     'confidence': person_confs[person_idx] if person_idx < len(person_confs) else 1.0
                 }
