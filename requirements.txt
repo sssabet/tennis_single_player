@@ -9,11 +9,47 @@ pillow>=10.0.0
 mediapipe==0.10.9
 
 # 3D reconstruction - Using proven open-source alternatives
-# Note: SAM3D specific dependencies will be added when official repo is confirmed
 trimesh>=3.23.0
 pyrender>=0.1.45
 smplx>=0.1.28
 chumpy>=0.70
+
+# SAM3D Body dependencies (from INSTALL.md)
+pytorch-lightning
+yacs
+einops
+timm
+dill
+pandas
+rich
+hydra-core
+hydra-submitit-launcher
+hydra-colorlog
+pyrootutils
+webdataset
+chump
+networkx==3.2.1
+roma
+joblib
+seaborn
+wandb
+appdirs
+appnope
+ffmpeg-python
+cython
+jsonlines
+pytest
+xtcocotools
+loguru
+optree
+fvcore
+black
+pycocotools
+tensorboard
+huggingface_hub
+
+# Detectron2 (install separately: pip install 'git+https://github.com/facebookresearch/detectron2.git@a1ce2f9' --no-build-isolation --no-deps)
+# detectron2
 
 # Web server and API
 fastapi>=0.100.0
@@ -26,4 +62,5 @@ scipy>=1.10.0
 scikit-image>=0.21.0
 matplotlib>=3.7.0
 tqdm>=4.65.0
+braceexpand>=0.1.1
 
