@@ -9,6 +9,7 @@ An AI-powered system for analyzing tennis swing videos using 3D pose estimation 
 - 🎨 **3D Reconstruction**: Generates 3D body models for swing analysis (SAM3D-compatible structure)
 - 🌐 **Interactive Viewer**: Web-based 3D viewer with rotation, zoom, and frame navigation
 
+<img width="1338" height="584" alt="image" src="https://github.com/user-attachments/assets/ac1ef286-b5ff-4a7b-8a11-08bc6b4b0388" />
 
 ## Architecture
 
